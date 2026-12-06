@@ -13,7 +13,7 @@ from homeassistant.helpers.entity import DeviceInfo
 
 from .const import CONF_EMAIL, CONF_SOURCE, DOMAIN, SOURCE_ACCOUNT
 
-CONFIGURATION_URL = "https://service.post.ch/ekp-web/ui/"
+CONFIGURATION_URL = "https://www.post.ch/en/receiving-mail/track-consignments"
 
 ATTRIBUTION = "Data provided by Swiss Post"
 

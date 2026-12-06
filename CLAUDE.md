@@ -45,132 +45,41 @@ vocabulary, the traps) live in `carrier-research/swiss-post/api/` in the private
 research repo — **not** here and not in a local `docs/api/`. What follows is
 integration-side only.
 
-**The history option means different things per source, deliberately.** On a
-tracking hub `include_history` buys the event timeline from the second public
-host and nothing else. On an account hub the timeline, the weight and the
-dimensions all come from the *same* enrichment call, so one option
-(`account_details`) buys all three and the options page shows only that one —
-two switches would misrepresent what the extra requests pay for.
+**Both sources read the same record (since 2026-12, #25).** Swiss Post removed
+the `service.post.ch/ekp-web` application the tracking hub used, so a tracking
+hub now calls the app backend's anonymous `search` — the same call an account
+hub makes for enrichment. It needs only an `x-device-id` (a `uuid5` of the
+entry id, so stable without storage), no session and no bearer, so it runs on
+HA's shared client session. `tracking/parcels.overview_from_detail` rebuilds
+the overview fields the record lacks (`mailpieceStatusType` and `isComplete`
+from `mailpieceStatus`, `statusTimestamp` from its `timestamp` or the newest
+event) and hands off to `account/parcels.normalize_account_parcel`, so every
+mapping decision below under *Account-source traps* applies to tracking
+parcels too. Keep it one mapper.
 
-**The `awaiting_pickup` sensor exists because the account surface reaches
+**Not found is `404`, or `200` without `detail`.** An unknown code can answer
+`200` with an `overviewElements` placeholder (`NOT_YET_SENT`,
+`singleResultNoInfo: true`); that is treated as not found, not as a registered
+parcel. Either returns `None`, which the coordinator turns into the cached
+payload or a pending placeholder, so a parcel never silently disappears.
+
+**The history option means different things per source, deliberately.** On a
+tracking hub the timeline, weight and dimensions all arrive with the one
+lookup, so `include_history` only decides whether `history` is published. On
+an account hub they come from a per-parcel enrichment call the inbox does not
+need, so `account_details` buys all three and the options page shows only that
+one — two switches would misrepresent what the extra requests pay for.
+
+**There is no out-for-delivery status.** The app vocabulary goes from
+`ON_GOING_DELIVERY` (`in_transit`) straight to `DELIVERED`, so the hot polling
+tier never triggers on either source. Do not infer it from event titles.
+
+**The `awaiting_pickup` sensor exists because the record reaches
 `ParcelStatus.AT_PICKUP_POINT`** (`WAITING_FOR_PICKUP`, read from the app's own
 enum and naming the office via `deliveryAddress.pickupOffice`). It gates on the
-status alone. The public surface has no confirmed pickup token, so there
-`pickup` is inferred from `deliveryPostOfficeZip`/`avis`/`displayedAvisCode`
-(one-shot WARNING in place), and a parcel is counted by the sensor only once a
-status maps to `at_pickup_point`. The `en_route_to_pickup_point` sensor counts
-active parcels with `pickup` true that are not yet at the point (not
-`at_pickup_point`, not `returning`). Pending evidence: no real parcel has shown
-a pickup-point status on the public surface or an en-route pickup parcel, so
-both sensors read 0 until one does.
-
-**One host, two calls.** `service.post.ch/ekp-web` has status, ETA, weight,
-dimensions and the delivery booleans, but the `events` array on the search
-result is always empty — the timeline is a separate call on the same session.
-`tracking/api.py` merges it into that `events` key, so `tracking/parcels.py`
-only ever sees one payload shape.
-
-**The timeline comes from the tracker's own host, not a second one.** It used
-to be fetched from `eosapi.postlogistics.ch`, which answers a server-level
-`text/html` 404 for a real number, a bogus one and an empty body alike — that
-host belongs to Swiss Post's freight arm and moved to
-`eosapi.swisspost-cargo.com`, where an ordinary consumer parcel comes back only
-as a thin relay whose codes never read as delivered. So the timeline now comes
-from `GET /shipment/id/{identity}/events` on the same `service.post.ch`
-session, keyed on the shipment's own `identity` from the search result.
-
-**Those events carry no wording — only a dotted `eventCode`, a timestamp and a
-place.** Swiss Post's tracker resolves the wording against
-`core/rest/translations/en/shipment-text-messages`, which is keyless, ~130 KB
-and identical for every shipment, so it is fetched **once per Home Assistant
-run** and cached; a failure is cached too rather than retried every poll. A key
-is `KIND.*.PRODUCT.CODE.DIRECTION`, and `resolve_event_text` tries the
-product-specific entry, the `ALL_PROD` catch-all and the wildcard in turn,
-each against `*`/`INLAND`/`IMPORT`/`EXPORT` — the direction slot is not always
-`*` (code `815` only exists under `IMPORT`/`EXPORT`), and Swiss Post exposes no
-direction field, so each is tried rather than derived. A sub-event narrows the
-key further; those are the "Reason: …" variants. On 197 events across 19 real
-parcels this resolved 195; without a hit the entry keeps its own `eventCode`
-as `raw_status`, which reads poorly but still says which scan it was.
-
-**The wording is written onto a *copy* of each event, as `description`.** It is
-our derived value, not Swiss Post's, so the parsed payload is left as it
-arrived. Per-event `status` stays `null`: the parcel's canonical status comes
-from the shipment's `globalStatus`, and the per-event code vocabulary runs to
-thousands of values. Every event also carries `signatureId`,
-`signatureSigner`, `signatureDate` and `imageId` — proof material, redacted in
-diagnostics.
-
-**The history option controls the call count, not just an attribute.** Two
-requests per parcel per poll with history off, three with it on. That is why
-`include_history` is passed down into `async_get_parcel` instead of being
-applied in `normalize_parcel` — do not "simplify" it back.
-
-**The anonymous session is the only stateful code here** and the only place the
-integration can silently rot:
-
-- It needs a **dedicated `aiohttp` session** (`async_create_clientsession`, not
-  `async_get_clientsession`) — the ekp-web cookie must not land in HA's shared
-  cookie jar.
-- A lookup is POST-then-GET. The GET's hash is just `sha256(tracking_number)`,
-  so caching it and skipping the POST looks free. **It is not:** without the
-  POST the GET answers `200 []`, which is indistinguishable from an unknown
-  parcel, and every parcel silently reports as missing forever. The POST is
-  what registers the number in the session.
-- A `403` means the session died; it is re-established once and the lookup
-  retried. `test_api.py` covers both 403 paths — keep them.
-
-**`[]` is "not found", never "gone".** It returns `None`, which the coordinator
-turns into the cached payload or a pending placeholder, so a parcel never
-silently disappears or flips to delivered.
-
-**Deliberate `None`s in `tracking/parcels.normalize_parcel`:** `sender` (the payload has a
-`sender` field but it has never been populated; `senderCountry` is a country,
-not a sender) and `pickup_point` on anything but a pickup parcel (Swiss Post
-gives the office's postcode, never its name).
-
-**The payload's own `delivered` boolean decides the status** (it is folded in,
-and `delivered` is then `status is DELIVERED`) — it keeps working when an
-unmapped status token shows up. It wins over `at_pickup_point` (an explicit
-delivered signal does), but never over `returning`: on a returned parcel the
-flag reads false, so the code does not claim it means anything there, and the
-payload carries no explicit back-at-sender signal. The status enum is
-mapped from `globalStatus` only; the per-event `Status` on the timeline is
-near-constant (`PST` on almost everything, including the delivery itself) and
-mapping it would mis-file delivered parcels, so history entries keep
-`status: null` on purpose.
-
-**`dimension1/2/3` carry no axis semantics — sort them.** Swiss Post's own
-tracking frontend does
-`[d1, d2, d3].map(v => v / 10).sort((a, b) => a - b)` before labelling anything,
-so the payload order is meaningless. `tracking/parcels._dimensions_cm()` sorts
-too and labels largest → length, middle → width, smallest → height (the suite's
-usual `length >= width`; Swiss Post's own frontend calls the largest *width*).
-The old "we assume length, width, height" WARNING is gone — this is derived, not
-guessed. Do not "simplify" the sort away.
-
-**Pre-1.0 unknowns**, each with a one-shot WARNING and an issue link
-(`tracking/parcels.py`): no pickup-point `globalStatus` token is known on the
-public surface (pickup is inferred from `deliveryPostOfficeZip` / `avis`
-instead), and no real delivery window has been seen yet. The warnings log field
-*names*, never values — a pickup point or a delivery window is location data.
-
-**`deliveryTimeWindow` is a delivery class, not a time range.** A plain
-domestic letter carries `"STANDARD"` while `deliveryTimeInterval` stays null, so
-truthiness-checking the field made every ordinary shipment announce itself as
-the first delivery window ever observed (reported from the field, issue #2).
-`_NO_WINDOW_VALUES` holds the values known to mean "no window"; anything else
-still reports, because an evening- or express-class value would be worth seeing.
-
-**Letter post has no timeline on surface B, and that is not an error.**
-`eosapi.postlogistics.ch` answers `{"Data": null}` for letter codes — the same
-shape as a request it did not understand. `async_get_history` takes an
-`is_letter` flag (from `tracking/parcels.is_letter_shipment`, keyed on
-`source`/`product`) that downgrades those two warnings to debug, so a user who
-tracks letters is not told their integration is broken. The call is still made,
-so letter events start flowing if Swiss Post ever serves them. Letters are
-**not** filtered out of the tracking surface — only the account surface excludes
-them.
+status alone. The `en_route_to_pickup_point` sensor counts active parcels with
+`pickup` true that are not yet at the point (not `at_pickup_point`, not
+`returning`).
 
 ## Two sources: `tracking/` and `account/`
 
@@ -178,7 +87,7 @@ The repo follows the suite's multi-source layout (as `ha-bpost` does). The
 domain root holds only dispatch and the shared presentation layer; each source
 package owns its client, coordinator and normaliser:
 
-- `tracking/` — the public keyless surfaces (above). Entries created before the
+- `tracking/` — the public keyless lookup (above). Entries created before the
   split carry no `CONF_SOURCE` and are treated as tracking hubs, so no options
   migration was needed.
 - `account/` — the SwissID-authenticated app backend (`mobserv`). Discovers the
@@ -255,15 +164,14 @@ buckets through it, never `coordinator.data` directly.
   `dontFollow=true`: without it every poll re-follows the parcel onto this
   device's list.
 - **Weight and dimensions arrive as display strings** (`"1.14 kg"`,
-  `"40.0 x 25.0 x 15.5 cm"`), the one place this backend is harder to read than
-  the public surface. Whether they are localised under another
+  `"40.0 x 25.0 x 15.5 cm"`). Whether they are localised under another
   `Accept-Language` is unprobed, so the parsers accept a decimal comma up front
   and report an unreadable value once (logging its *length*, not the value).
-  The three dimensions are sorted before being labelled, exactly as on the
-  public surface.
+  The three dimensions are sorted before being labelled: their order carries
+  no axis meaning (Swiss Post's own web tracker sorted them too).
 - **`eventType` is not a status vocabulary** — it read `OTHER` on every event of
-  every parcel ever seen, including the delivery itself, so account history
-  entries keep `status: null` like the public timeline's. Anything other than
+  every parcel ever seen, including the delivery itself, so history entries
+  keep `status: null`. Anything other than
   `OTHER` fires a one-shot report, because that *would* be mappable.
 - **Event coordinates never leave `raw`.** Each enrichment event can carry a
   `location` with latitude/longitude, and the last event of a delivered parcel
@@ -277,8 +185,7 @@ buckets through it, never `coordinator.data` directly.
 - **The planned day is `deliveryAddress.timeRange`, not `statusEndTimestamp`.**
   `timeRange.from` (repeated under `recipientAddress`, the fallback) was seen on
   a real in-flight parcel at midnight Swiss time, matching the planned delivery
-  day post.ch shows (#17) — a day-level estimate like the public surface's
-  `calculatedDeliveryDate`. It is not mapped on a pickup parcel, where a range
+  day post.ch shows (#17) — a day-level estimate. It is not mapped on a pickup parcel, where a range
   could be the collection window. `statusEndTimestamp` has still never been
   populated and stays unmapped for the same reason; a populated one on an
   in-flight parcel fires a one-shot report.
@@ -296,9 +203,8 @@ buckets through it, never `coordinator.data` directly.
   `is_pickup`); both sources import them. Windows are read in `Europe/Zurich`:
   a day estimate covers the whole day, a lone time runs to 23:59:59.
 - `planned_*` are emptied at `at_pickup_point`, `returning` and `delivered`.
-- `pickup` is the office/avis fields (tracking) or `pickupOffice` (account), else
-  a status that reached `at_pickup_point`, so it stays true once collected.
-  `pickup_point` is the office name (account) or its postcode (tracking).
+- `pickup` is `pickupOffice`, else a status that reached `at_pickup_point`, so
+  it stays true once collected. `pickup_point` is the office name.
 - `next_delivery` skips a parcel whose window has ended; the calendar shows a
   whole-day window as an all-day event.
 - `contents` is the user's own text (`update_contents`, or the optional field on
@@ -312,11 +218,9 @@ buckets through it, never `coordinator.data` directly.
 
 Everything not listed here follows the scaffold exactly.
 
-*Dynamic polling* — unlike most account-less carriers, Swiss Post **does**
-populate `planned_from` even for a same-day `out_for_delivery` parcel:
-`calculatedDeliveryDate` (tracking) and `timeRange.from` (account) are
-day-level estimates. The hot/mid split therefore behaves as designed rather
-than always taking the "no `planned_from`" branch.
+*Dynamic polling* — Swiss Post reports no `out_for_delivery` status, so every
+in-flight parcel polls on the mid tier; the hot tier is kept only because it
+is suite-wide.
 
 ## Running tests
 

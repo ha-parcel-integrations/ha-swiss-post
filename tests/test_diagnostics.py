@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from homeassistant.components.diagnostics import async_redact_data
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.swiss_post.account.parcels import normalize_account_parcel
@@ -12,7 +13,10 @@ from custom_components.swiss_post.const import (
     DOMAIN,
     SOURCE_ACCOUNT,
 )
-from custom_components.swiss_post.diagnostics import async_get_config_entry_diagnostics
+from custom_components.swiss_post.diagnostics import (
+    TO_REDACT,
+    async_get_config_entry_diagnostics,
+)
 
 from .payloads import account_detail, account_element
 
@@ -143,3 +147,18 @@ async def test_diagnostics_redacts_the_enrichment_event_coordinates(hass):
     ]
     # The weight and the size are not personal and stay readable for debugging.
     assert detail["physicalDimensions"]["weight"] == "1.14 kg"
+
+
+def test_the_tracking_record_address_fields_are_redacted():
+    """A tracking hub's raw is the app record, which carries free-text address keys."""
+    raw = {
+        "deliveryAddress": {"address": "Street 1", "locationName": "Home"},
+        "recipientAddress": {"address": "Street 1"},
+        "liveTrackingInfo": {"eta": "soon"},
+    }
+    redacted = async_redact_data(raw, TO_REDACT)
+    assert redacted["deliveryAddress"] == "**REDACTED**"
+    assert redacted["recipientAddress"] == "**REDACTED**"
+    assert redacted["liveTrackingInfo"] == "**REDACTED**"
+    assert "address" in TO_REDACT
+    assert "locationName" in TO_REDACT

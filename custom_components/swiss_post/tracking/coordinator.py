@@ -278,14 +278,8 @@ class SwissPostCoordinator(DataUpdateCoordinator[list[dict]]):
         # stays untouched until the user removes it by hand.
         codes_to_fetch = [code for code in codes if code not in self._delivered_codes]
 
-        # Swiss Post keeps the event timeline on a second host, so history costs
-        # an extra request per parcel — hence passing the option down instead of
-        # fetching it always and dropping it in normalize_parcel.
         results = await asyncio.gather(
-            *(
-                self._client.async_get_parcel(code, include_history=include_history)
-                for code in codes_to_fetch
-            ),
+            *(self._client.async_get_parcel(code) for code in codes_to_fetch),
             return_exceptions=True,
         )
 
@@ -306,15 +300,13 @@ class SwissPostCoordinator(DataUpdateCoordinator[list[dict]]):
                 # Unknown code, or not scanned yet. Keep prior data if we have
                 # it, otherwise show a pending placeholder so the user still
                 # sees the parcel they asked us to track.
-                raws_by_code[code] = self._raw_cache.get(code) or {
-                    "shipmentNumber": code
-                }
+                raws_by_code[code] = self._raw_cache.get(code) or {"mailpieceId": code}
                 continue
 
             # The response's own tracking number can be missing on edge
             # payloads; fall back to the code we asked for so the sensor keeps
             # its key.
-            result.setdefault("shipmentNumber", code)
+            result.setdefault("mailpieceId", code)
             self._raw_cache[code] = result
             raws_by_code[code] = result
 

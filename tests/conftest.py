@@ -25,9 +25,6 @@ def reset_one_shot_warnings():
     """
 
     api._empty_result_logged.clear()
-    api._history_failure_logged.clear()
-    api._texts_failure_logged.clear()
-    api._event_texts_cache.clear()
     parcels._warned_once.clear()
 
 

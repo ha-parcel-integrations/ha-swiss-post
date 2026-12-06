@@ -353,7 +353,7 @@ class SwissPostOptionsFlowHandler(OptionsFlow):
         """Show and handle non-parcel integration settings.
 
         The last toggle differs per source. A tracking hub gets the history
-        option, which buys the event timeline from the second public host. An
+        option, which only decides whether the timeline is published. An
         account inbox gets the details option instead: there, the timeline comes
         bundled with the weight and the dimensions in one enrichment call per
         parcel, so offering two separate switches would be a lie about what the

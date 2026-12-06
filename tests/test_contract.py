@@ -19,7 +19,7 @@ from .payloads import (
     active_sample,
     delivered_sample,
     pickup_sample,
-    windowed_sample,
+    with_status,
 )
 
 CANONICAL_KEYS = [
@@ -55,7 +55,6 @@ def _account(**kwargs):
 
 SAMPLES = {
     "tracked_active": lambda: normalize_parcel(active_sample()),
-    "tracked_window": lambda: normalize_parcel(windowed_sample()),
     "tracked_delivered": lambda: normalize_parcel(delivered_sample()),
     "tracked_pickup": lambda: normalize_parcel(pickup_sample()),
     "account_active": _account(),
@@ -122,7 +121,7 @@ def test_an_account_pickup_parcel_reaches_the_pickup_status():
 
 def test_a_day_estimate_covers_the_whole_swiss_day():
     parcel = SAMPLES["tracked_active"]()
-    assert parcel["planned_from"] == "2026-04-16T00:00:00+02:00"
+    assert parcel["planned_from"] == "2026-04-15T22:00:00+00:00"
     assert parcel["planned_to"] == "2026-04-16T23:59:59+02:00"
 
 
@@ -221,8 +220,7 @@ def test_is_pickup_sources():
 
 
 def test_the_delivered_flag_does_not_turn_a_return_into_a_delivery():
-    raw = delivered_sample()
-    raw["globalStatus"] = "RETURNED"
+    raw = with_status(delivered_sample(), "RETURNED", complete=True)
     parcel = normalize_parcel(raw)
     assert parcel["status"] is ParcelStatus.RETURNING
     assert parcel["delivered"] is False

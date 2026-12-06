@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import uuid
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import (
-    async_create_clientsession,
-    async_get_clientsession,
-)
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .account.client import SwissPostAccountClient
 from .account.coordinator import SwissPostAccountCoordinator
@@ -87,13 +85,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SwissPostConfigEntry) ->
             SwissPostAccountCoordinator(hass, account_client, entry)
         )
     else:
-        # Swiss Post tracking is public — no credentials — but the ekp-web
-        # surface hands out an anonymous session cookie that every lookup is
-        # authorised with. That needs a *dedicated* client session: on HA's
-        # shared one the cookie jar is shared too, and the Swiss Post cookie
-        # would ride along on every other integration's requests.
-        # ``async_create_clientsession`` closes it again when this entry unloads.
-        tracking_client = SwissPostApiClient(async_create_clientsession(hass))
+        # The lookup wants a device id; derived from the entry so it is stable
+        # across restarts without storing one.
+        tracking_client = SwissPostApiClient(
+            async_get_clientsession(hass),
+            str(uuid.uuid5(uuid.NAMESPACE_URL, f"{DOMAIN}:{entry.entry_id}")),
+        )
         coordinator = SwissPostCoordinator(hass, tracking_client, entry)
         client = tracking_client
 

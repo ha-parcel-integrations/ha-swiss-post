@@ -40,8 +40,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _ALPHANUMERIC = re.compile(r"[^0-9A-Za-z]")
 
-# ``mailpieceStatusType`` is the app's own enum (distinct from the public
-# tracking surface's ``globalStatus``). Values confirmed from the APK's
+# ``mailpieceStatusType`` is the app's own enum. Values confirmed from the APK's
 # MailpieceStatusType model.
 _STATUS_MAP: dict[str, ParcelStatus] = {
     "NOT_YET_SENT": ParcelStatus.REGISTERED,
@@ -85,8 +84,7 @@ def is_outgoing(raw: dict[str, Any]) -> bool:
 def _receiver(raw: dict[str, Any]) -> str | None:
     """Return the recipient as "zip city".
 
-    The ``name*`` fields are PII and come back blank on this surface (as on the
-    public one), so the town is all there is — and all a dashboard wants.
+    The ``name*`` fields are PII and come back blank, so the town is all there is — and all a dashboard wants.
     """
     address = raw.get("deliveryAddress") or {}
     detail = address.get("addressDetail") or {}
@@ -139,8 +137,7 @@ def _pickup_point(raw: dict[str, Any]) -> str | None:
 
 
 # The enrichment record states weight and dimensions as **display strings**
-# ("1.14 kg", "40.0 x 25.0 x 15.5 cm"), not numbers — the one place this backend
-# is harder to consume than the public tracking surface. Whether they are
+# ("1.14 kg", "40.0 x 25.0 x 15.5 cm"), not numbers. Whether they are
 # localised under another Accept-Language has not been probed, so a decimal
 # comma is accepted up front and anything that still will not parse is reported
 # once rather than guessed at.
@@ -193,9 +190,9 @@ def _weight_kg(detail: dict[str, Any]) -> float | None:
 def _dimensions(detail: dict[str, Any]) -> dict[str, Any] | None:
     """Return the canonical dimensions from the formatted string.
 
-    The three numbers are sorted before they are labelled, exactly as on the
-    public tracking surface: Swiss Post's own frontend sorts them too, so their
-    order in the payload carries no axis meaning.
+    The three numbers are sorted before they are labelled: Swiss Post's own
+    web tracker sorted them too, so their order in the payload carries no axis
+    meaning.
     """
     physical = detail.get("physicalDimensions") or {}
     value = physical.get("dimensions")
@@ -220,8 +217,8 @@ def build_account_history(
     Each entry is ``{timestamp, status, raw_status}``, oldest → newest, capped
     to the most recent ``max_events``. ``eventType`` carried ``OTHER`` on every
     event of every parcel seen so far — including the delivery itself — so it is
-    not a status vocabulary and every entry keeps ``status: null``, the same
-    decision the public timeline made. The human-readable ``title`` becomes
+    not a status vocabulary and every entry keeps ``status: null``. The
+    human-readable ``title`` becomes
     ``raw_status``.
 
     The per-event ``location`` coordinates are deliberately **not** copied here:

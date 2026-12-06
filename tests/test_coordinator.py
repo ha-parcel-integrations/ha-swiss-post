@@ -34,7 +34,15 @@ from custom_components.swiss_post.tracking.coordinator import (
     _stagger_minutes,
 )
 
-from .payloads import ACTIVE_CODE, DELIVERED_CODE, active_sample, delivered_sample
+from .payloads import (
+    ACTIVE_CODE,
+    DELIVERED_CODE,
+    PLANNED_DAY_MS,
+    active_sample,
+    delivered_sample,
+    with_planned_day,
+    with_status,
+)
 
 OTHER_CODE = "990088888888888888"
 
@@ -53,11 +61,8 @@ def _entry_with(parcels: list[dict]) -> MockConfigEntry:
     )
 
 
-def _in_transit(code: str = ACTIVE_CODE) -> dict:
-    sample = active_sample(code)
-    sample["globalStatus"] = "TO_BE_DELIVERED"
-    sample["status"] = "PARCEL.*.1.2"
-    return sample
+def _registered(code: str = ACTIVE_CODE) -> dict:
+    return with_status(active_sample(code), "NOT_YET_SENT")
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +194,7 @@ async def test_polling_is_mid_for_an_in_transit_parcel(hass):
     entry = _entry_with([{CONF_TRACKING_CODE: ACTIVE_CODE}])
     entry.add_to_hass(hass)
     client = AsyncMock()
-    client.async_get_parcel.return_value = _in_transit()
+    client.async_get_parcel.return_value = _registered()
     coordinator = SwissPostCoordinator(hass, client, entry)
 
     await coordinator._async_update_data()
@@ -198,16 +203,17 @@ async def test_polling_is_mid_for_an_in_transit_parcel(hass):
     assert coordinator.update_interval is not None
 
 
-async def test_polling_is_hot_for_an_out_for_delivery_parcel(hass):
+async def test_polling_stays_mid_on_the_last_leg(hass):
+    """Swiss Post has no out-for-delivery status, so the hot tier never starts."""
     entry = _entry_with([{CONF_TRACKING_CODE: ACTIVE_CODE}])
     entry.add_to_hass(hass)
     client = AsyncMock()
-    client.async_get_parcel.return_value = active_sample()  # globalStatus: IN_DELIVERY
+    client.async_get_parcel.return_value = active_sample()  # ON_GOING_DELIVERY
     coordinator = SwissPostCoordinator(hass, client, entry)
 
     await coordinator._async_update_data()
 
-    assert coordinator.current_tier_minutes == HOT_INTERVAL_MINUTES
+    assert coordinator.current_tier_minutes == MID_INTERVAL_MINUTES
     assert coordinator.update_interval is not None
 
 
@@ -222,7 +228,7 @@ async def test_polling_resumes_when_a_parcel_is_added_back(hass):
     await coordinator._async_update_data()
     assert coordinator.update_interval is None
 
-    client.async_get_parcel.return_value = _in_transit()
+    client.async_get_parcel.return_value = _registered()
     hass.config_entries.async_update_entry(
         entry,
         options={**entry.options, CONF_PARCELS: [{CONF_TRACKING_CODE: ACTIVE_CODE}]},
@@ -326,7 +332,7 @@ async def test_update_backfills_missing_tracking_number(hass):
     entry = _entry_with([{CONF_TRACKING_CODE: OTHER_CODE}])
     entry.add_to_hass(hass)
     sample = active_sample()
-    del sample["shipmentNumber"]
+    del sample["mailpieceId"]
     client = AsyncMock()
     client.async_get_parcel.return_value = sample
     coordinator = SwissPostCoordinator(hass, client, entry)
@@ -341,7 +347,7 @@ async def test_update_prunes_cache_for_untracked_parcels(hass):
     client = AsyncMock()
     client.async_get_parcel.return_value = delivered_sample()
     coordinator = SwissPostCoordinator(hass, client, entry)
-    coordinator._raw_cache["GONE"] = {"shipmentNumber": "GONE"}
+    coordinator._raw_cache["GONE"] = {"mailpieceId": "GONE"}
 
     await coordinator._async_update_data()
 
@@ -416,7 +422,7 @@ async def test_delivered_code_skipped_from_fetch(hass):
     data = await coordinator._async_update_data()
 
     # Only the still-active code is fetched — the delivered one is skipped.
-    client.async_get_parcel.assert_called_once_with(ACTIVE_CODE, include_history=False)
+    client.async_get_parcel.assert_called_once_with(ACTIVE_CODE)
     assert any(p["barcode"] == DELIVERED_CODE for p in coordinator.delivered)
     assert data[0]["barcode"] == ACTIVE_CODE
 
@@ -479,7 +485,7 @@ async def test_event_carries_device_id(hass):
     events = []
     hass.bus.async_listen(f"{DOMAIN}_parcel_status_changed", lambda e: events.append(e))
 
-    client.async_get_parcel.return_value = _in_transit()
+    client.async_get_parcel.return_value = _registered()
     await coordinator._async_update_data()
     client.async_get_parcel.return_value = active_sample()
     await coordinator._async_update_data()
@@ -497,16 +503,16 @@ async def test_fires_status_changed_event(hass):
     events = []
     hass.bus.async_listen(f"{DOMAIN}_parcel_status_changed", lambda e: events.append(e))
 
-    client.async_get_parcel.return_value = _in_transit()
+    client.async_get_parcel.return_value = _registered()
     await coordinator._async_update_data()  # first refresh: suppressed
 
-    client.async_get_parcel.return_value = active_sample()  # out for delivery
+    client.async_get_parcel.return_value = active_sample()  # on its way
     await coordinator._async_update_data()
     await hass.async_block_till_done()
 
     assert len(events) == 1
-    assert events[0].data["old_status"] == ParcelStatus.IN_TRANSIT
-    assert events[0].data["new_status"] == ParcelStatus.OUT_FOR_DELIVERY
+    assert events[0].data["old_status"] == ParcelStatus.REGISTERED
+    assert events[0].data["new_status"] == ParcelStatus.IN_TRANSIT
 
 
 async def test_delivery_fires_delivered_event_and_not_status_changed(hass):
@@ -611,15 +617,14 @@ async def test_fires_delivery_time_changed_event(hass):
     client.async_get_parcel.return_value = active_sample()
     await coordinator._async_update_data()  # first refresh: suppressed
 
-    moved = active_sample()
-    moved["calculatedDeliveryDate"] = "2026-04-17T00:00:00+02:00"
+    moved = with_planned_day(active_sample(), PLANNED_DAY_MS + 86_400_000)
     client.async_get_parcel.return_value = moved
     await coordinator._async_update_data()
     await hass.async_block_till_done()
 
     assert len(events) == 1
-    assert events[0].data["old_planned_from"] == "2026-04-16T00:00:00+02:00"
-    assert events[0].data["new_planned_from"] == "2026-04-17T00:00:00+02:00"
+    assert events[0].data["old_planned_from"] == "2026-04-15T22:00:00+00:00"
+    assert events[0].data["new_planned_from"] == "2026-04-16T22:00:00+00:00"
 
 
 async def test_losing_the_eta_is_silent(hass):
@@ -637,8 +642,7 @@ async def test_losing_the_eta_is_silent(hass):
     client.async_get_parcel.return_value = active_sample()
     await coordinator._async_update_data()
 
-    dropped = active_sample()
-    dropped["calculatedDeliveryDate"] = None
+    dropped = with_planned_day(active_sample(), None)
     client.async_get_parcel.return_value = dropped
     await coordinator._async_update_data()
     await hass.async_block_till_done()

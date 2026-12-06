@@ -122,7 +122,7 @@ Open **Configure** on the integration entry:
 |---|---|---|---|
 | Parcels | Add / remove | — | Manage the tracked tracking codes. Changes apply immediately, no restart. **Tracking-code hubs only** — an account hub discovers its own parcels. |
 | Delivered parcels | Filter by / amount | last 7 days | How long delivered parcels stay visible on the delivered sensor. |
-| Parcel history | Include status history | off | **Tracking-code hubs only.** Adds a `history` attribute per parcel with each status update. Swiss Post serves the timeline from a separate call, so this costs one extra request per parcel per poll, plus one small request per Home Assistant restart for the wording Swiss Post gives each scan. Registered **letters** have a timeline too. |
+| Parcel history | Include status history | off | **Tracking-code hubs only.** Adds a `history` attribute per parcel with each status update. Swiss Post sends the timeline with every lookup, so this costs no extra requests. |
 | Parcel details | Include weight, size and status history | off | **Account hubs only.** The inbox only lists your parcels — their weight, size and status timeline need a separate lookup per parcel, so this costs one extra request per parcel per poll. With it off, `weight`, `dimensions` and `history` stay empty on an account parcel. |
 
 ## Dynamic polling
@@ -179,23 +179,18 @@ The `status` field is the carrier-agnostic enum shared by the whole integration 
 
 | Status | Meaning | Swiss Post reports it as |
 |---|---|---|
-| `registered` | Announced / received by Swiss Post | `REGISTERED` |
-| `in_transit` | In the sorting network, or clearing customs | `TO_BE_DELIVERED`, `CUSTOMS` |
-| `out_for_delivery` | With the courier today | `IN_DELIVERY` |
-| `at_pickup_point` | Waiting for you at a post office | *not known yet — see below* |
+| `registered` | Announced, not yet handed to Swiss Post | `NOT_YET_SENT` |
+| `in_transit` | On its way, including the last leg to your door | `ON_GOING_DELIVERY` |
+| `at_pickup_point` | Waiting for you at a post office | `WAITING_FOR_PICKUP` |
 | `delivered` | Delivered | `DELIVERED` |
 | `returning` | Going back to the sender | `RETURNED` |
-| `problem` | Swiss Post reports an exception | `MISSED_DELIVERY`, `NOT_DELIVERED` |
-| `unknown` | Not yet scanned, or a status we have not mapped yet | anything else |
+| `problem` | Swiss Post could not deliver it | `NOT_DELIVERED` |
+| `unknown` | Not yet scanned, or a status we have not mapped yet | `UNKNOWN`, anything else |
 
 Swiss Post's own status code is always available as `raw_status`.
 
-**A parcel waiting at a post office will most likely show as `unknown` for
-now.** Swiss Post clearly has the concept, but the exact value it reports has
-never been seen in live data, so it is not in the table above. The integration
-detects the situation from the post-office fields — `pickup` still becomes
-`true` — and logs a warning asking you to report it. That is the fastest way to
-get `at_pickup_point` mapped properly; see [Contributing](#contributing).
+**Swiss Post does not report out-for-delivery separately**, so a parcel stays
+`in_transit` until it is delivered and `out_for_delivery` never appears.
 
 ## Events
 
@@ -271,7 +266,7 @@ All third-party trademarks, trade names, product names, logos, and other brand a
 
 This integration may rely on public, unofficial, or undocumented carrier interfaces, accessed with your own account or API key where required. These may change or be withdrawn without notice and may be subject to Swiss Post's terms. Data is sent only to Swiss Post's own services or those of its group; this project operates no servers of its own. You are responsible for ensuring that your use complies with applicable law and those terms. Use is at your own risk; see the [licence](LICENSE) for warranty limitations.
 
-This integration uses the same public tracking endpoints as the Swiss Post consumer website and the Post Logistics tracking page.
+This integration uses the same tracking endpoints as the Swiss Post app.
 
 ## Contributing
 

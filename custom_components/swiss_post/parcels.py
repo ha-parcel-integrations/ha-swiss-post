@@ -1,7 +1,7 @@
 """Shared, source-agnostic parcel helpers.
 
 Everything here is a **pure function** with no I/O and no Home Assistant objects
-beyond the config entry's options. Both sources — the public tracking surface
+beyond the config entry's options. Both sources — the public tracking lookup
 (:mod:`.tracking.parcels`) and the SwissID account inbox
 (:mod:`.account.parcels`) — build the same canonical parcel shape on top of
 these helpers, so the timestamp parsing, the sort contract, the delivered
@@ -116,7 +116,7 @@ def planned_window(
     """Return ``(planned_from, planned_to)`` in the canonical window shape.
 
     ``start`` and ``end`` are ISO strings, dates or datetimes, or ``None``; an
-    epoch number must be converted first (see ``to_iso_timestamp``). A window
+    epoch number must be converted first (see ``epoch_ms_to_iso``). A window
     keeps both ends. One moment with a time ends at ``23:59:59`` the same local
     day; a date covers ``00:00:00`` to ``23:59:59``; two dates run from the
     first day's start to the last day's end. Equal values are one moment,
@@ -176,19 +176,6 @@ def is_pickup(
     return status is ParcelStatus.AT_PICKUP_POINT or any(
         event is ParcelStatus.AT_PICKUP_POINT for event in event_statuses
     )
-
-
-def to_iso_timestamp(value: Any) -> str | None:
-    """Return a normalised ISO 8601 string for an ISO-ish API timestamp field.
-
-    An unparseable value is passed through untouched rather than dropped —
-    :func:`parse_iso` guards the consumers.
-    """
-    if value is None:
-        return None
-    text = str(value)
-    parsed = parse_iso(text)
-    return parsed.isoformat() if parsed is not None else text
 
 
 def epoch_ms_to_iso(value: Any) -> str | None:

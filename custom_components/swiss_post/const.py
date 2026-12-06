@@ -46,9 +46,8 @@ KNOWN_CAPABILITIES = frozenset(
 
 # Which optional contract fields this carrier's API actually populates — feeds
 # the comparison table on the docs site. Keep in lockstep with
-# normalize_parcel() in parcels.py: everything not listed here comes back as a
-# literal None there. Swiss Post is the one carrier in the suite whose merged
-# two-host payload fills every optional field, weight and dimensions included.
+# normalize_account_parcel() in account/parcels.py, which both sources map
+# through: everything not listed here comes back as a literal None there.
 CAPABILITIES_BY_VARIANT = {
     "Account": frozenset({"weight", "dimensions", "pickup_point", "url", "history"}),
     "Tracking": frozenset(
@@ -57,54 +56,14 @@ CAPABILITIES_BY_VARIANT = {
 }
 CAPABILITIES = CAPABILITIES_BY_VARIANT["Tracking"]
 
-# Swiss Post splits parcel tracking over two keyless hosts that each hold half
-# the data, so this integration talks to both:
-#
-#   Surface A (``service.post.ch/ekp-web``) — status, ETA, weight, dimensions
-#   and the delivery booleans. Its ``events`` array is *always* empty.
-#   Surface B (``eosapi.postlogistics.ch``) — the event timeline, and nothing
-#   else worth mapping (see ``parcels.build_history``).
-#
-# Neither needs a key or an account, but surface A needs a per-session
-# anonymous handshake — cookie plus CSRF token.
+# The tracking-code lookup: the app backend's anonymous search. Keyless and
+# sessionless; it answers any tracking number with the full per-parcel record.
+TRACKING_SEARCH_URL = "https://app.post.ch/mobserv/v1/mailpiece/tracking/search"
 
-# --- Surface A: the consumer tracking API behind Swiss Post's own web UI -----
-EKP_USER_URL = "https://service.post.ch/ekp-web/api/user"
-EKP_HISTORY_URL = "https://service.post.ch/ekp-web/api/history"
-EKP_HISTORY_ITEM_URL = (
-    "https://service.post.ch/ekp-web/api/history/not-included/{digest}"
+# Human-facing deep link surfaced on each parcel's ``url`` field.
+TRACKING_URL = (
+    "https://www.post.ch/swisspost-tracking?formattedParcelCodes={tracking_code}"
 )
-EKP_REFERER = "https://service.post.ch/ekp-web/ui/"
-
-# The handshake's CSRF token comes back on a *response* header. Swiss Post
-# spells it upper-case; aiohttp's header mapping is case-insensitive, so read
-# it through the response headers rather than a plain dict built from them.
-CSRF_HEADER = "X-CSRF-TOKEN"
-
-# --- The event timeline, on the same host -----------------------------------
-# Keyed on the shipment's own ``identity`` from the search result, on the same
-# anonymous session as the lookup. The timeline used to be fetched from a
-# second host (``eosapi.postlogistics.ch``), which now answers a server-level
-# 404 for every input — that host belongs to Swiss Post's freight arm and has
-# moved to ``swisspost-cargo.com``, where an ordinary consumer parcel only
-# comes back as a thin relay that never reads as delivered. This endpoint is
-# the tracker's own, and serves the full timeline.
-EKP_EVENTS_URL = "https://service.post.ch/ekp-web/api/shipment/id/{identity}/events"
-
-# The events carry no wording at all — only a dotted ``eventCode``, a
-# timestamp and a place. Swiss Post's own tracker resolves the wording against
-# this table, which is keyless, ~130 KB, and the same for every parcel, so it
-# is fetched once per Home Assistant run and cached.
-EKP_TEXTS_URL = (
-    "https://service.post.ch/ekp-web/core/rest/translations/en/shipment-text-messages"
-)
-
-# The section of that table holding the per-event wording.
-EKP_TEXTS_SECTION = "shipment-text--"
-
-# Human-facing deep link surfaced on each parcel's ``url`` field: the same
-# search page the ekp-web API sits behind.
-TRACKING_URL = "https://service.post.ch/ekp-web/ui/entry/search/{tracking_code}"
 
 # Tracked parcels live in the config entry options as a list of
 # ``{tracking_code}`` dicts — this carrier has no account or parcel feed, so the
@@ -147,9 +106,7 @@ HOT_LOOKAHEAD_HOURS = 1
 STAGGER_MINUTES = 7
 
 # Per-parcel status history is opt-in and off by default, identical across the
-# suite. Here the option also decides the *call count*: the timeline only
-# exists on surface B, so a parcel costs two requests with history off and
-# three with it on. That is the whole reason it stays off by default.
+# suite. The timeline arrives with every lookup, so it costs no extra request.
 CONF_INCLUDE_HISTORY = "include_history"
 DEFAULT_INCLUDE_HISTORY = False
 
@@ -192,7 +149,7 @@ ACCOUNT_OVERVIEW_URL = "https://app.post.ch/mobserv/v1/mailpiece/tracking/overvi
 # answering a real ``200`` and needs no bearer, so an enrichment failure can
 # never cost the entry its token chain. ``dontFollow=true`` keeps the lookup
 # from attaching the parcel to this device's followed list on every poll.
-ACCOUNT_DETAIL_URL = "https://app.post.ch/mobserv/v1/mailpiece/tracking/search"
+ACCOUNT_DETAIL_URL = TRACKING_SEARCH_URL
 
 # How many enrichment calls may be in flight at once. The inbox is small, but a
 # busy account should not fan out one request per parcel simultaneously.
@@ -241,9 +198,8 @@ CONF_KLP_PROFILE_ID = "klp_profile_id"
 # and the config entry. Redacted from diagnostics.
 CONF_EMAIL = "email"
 
-# Human-facing deep link for an account parcel (no postcode needed; the search
-# page resolves a bare tracking number).
-ACCOUNT_TRACKING_URL = "https://service.post.ch/ekp-web/ui/entry/search/{tracking_code}"
+# Human-facing deep link for an account parcel; the same public tracker.
+ACCOUNT_TRACKING_URL = TRACKING_URL
 
 # The redirect URI is meant to open the mobile app, so in a desktop browser it
 # bounces straight on to a Swiss Post page advertising the app — the address

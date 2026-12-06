@@ -6,10 +6,8 @@ up, not somebody's parcel. Kept in one module rather than inline in each test:
 when the payload shape turns out to differ from what we assumed, there is then
 exactly one place to fix.
 
-Two surfaces (see ``api.py``): ``shipment_*`` samples come from ekp-web and are
-what ``normalize_parcel`` maps; ``EVENTS`` is the shipment event
-timeline, whose ``History`` list ``api.py`` merges into the shipment's
-``events``.
+Both sources read the app backend's per-parcel record: a tracking hub gets it
+from the anonymous search, an account hub as enrichment on top of its inbox.
 """
 
 from __future__ import annotations
@@ -18,206 +16,78 @@ ACTIVE_CODE = "990012345678901234"
 DELIVERED_CODE = "990098765432109876"
 
 
-def event(
-    code: str,
-    timestamp: str,
-    *,
-    city: str | None = None,
-    detail: str | None = None,
-) -> dict:
-    """One entry of the shipment's event timeline, as the wire sends it.
+# A planned delivery day, as ``deliveryAddress.timeRange.from`` carries it:
+# midnight Swiss time on 2026-04-16.
+PLANNED_DAY_MS = 1776290400000
 
-    The wire carries no wording at all — only a dotted ``eventCode``, a
-    timestamp and a place.
-    """
-    return {
-        "shipmentNumber": DELIVERED_CODE,
-        "eventCode": code,
-        "timestamp": timestamp,
-        "zip": None,
-        "city": city,
-        "country": "CH",
-        "subEventId": None,
-        "subEventAdditionalInfo": None,
-        "eventCodeType": "INTERNAL",
-        "subEventDetailCode": detail,
-        "externalMetadata": {},
-        "flags": [],
-        "remarks": None,
-        "imageId": "",
-        "signatureId": "",
-        "signatureSigner": "",
-        "signatureDate": None,
+
+def with_status(sample: dict, status: str, *, complete: bool = False) -> dict:
+    """Set the record's ``mailpieceStatus`` to ``status``."""
+    sample["mailpieceStatus"] = {
+        **sample["mailpieceStatus"],
+        "status": status,
+        "isComplete": complete,
     }
+    return sample
 
 
-# Real codes from a captured delivered parcel, oldest first.
-EVENTS = [
-    event("PARCEL.*.65.9299", "2026-04-14T16:13:24+02:00"),
-    event("PARCEL.*.65.1202", "2026-04-15T08:57:24+02:00", city="Härkingen"),
-    event("PARCEL.*.65.1201", "2026-04-15T13:04:16+02:00", city="Härkingen"),
-    event("PARCEL.*.65.1003", "2026-04-16T04:37:12+02:00"),
-    event("PARCEL.*.65.600", "2026-04-16T08:28:29+02:00"),
-]
-
-# The wording table's own section, keyed exactly as Swiss Post keys it: a
-# product-specific entry, the ``ALL_PROD`` catch-all, the wildcard, and a
-# direction slot that is not always ``*``.
-EVENT_TEXTS = {
-    "PARCEL.*.ALL_PROD.9299.*": "The recipient has canceled an order",
-    "PARCEL.*.*.1202.*": "Shipment was sorted",
-    "PARCEL.*.ALL_PROD.1201.*": "Sorted for delivery",
-    "PARCEL.*.*.1003.*": "Loading into delivery vehicle",
-    "PARCEL.*.*.600.*": "Your shipment will shortly be handed over to the Swiss Post",
-    "PARCEL.*.*.815.IMPORT": "The consignment has left the border point",
-    "PARCEL.*.ALL_PROD.3600.*.4.1": "Reason: Deceased",
-}
-
-
-def texts_response() -> dict:
-    """The wording table as the endpoint serves it."""
-    return {"shipment-text--": EVENT_TEXTS, "country-text--": {}}
+def with_planned_day(sample: dict, from_ms: int | None) -> dict:
+    """Set (or clear) the planned delivery day on the delivery address."""
+    address = sample["deliveryAddress"]
+    if from_ms is None:
+        address.pop("timeRange", None)
+    else:
+        address["timeRange"] = {"from": from_ms, "to": None}
+    return sample
 
 
 def delivered_sample(code: str = DELIVERED_CODE) -> dict:
-    """A representative ekp-web shipment for a delivered parcel."""
-    return {
-        "shipmentNumber": code,
-        "formattedShipmentNumber": code,
-        "identity": "REDACTED",
-        "shipmentId": 3413029971,
-        "product": "PARCEL.*.1",
-        "status": "PARCEL.*.1.6",
-        "additionalStatus": "1",
-        "globalStatus": "DELIVERED",
-        "calculatedDeliveryDate": "2026-04-16T00:00:00+02:00",
-        "deliveryDate": "2026-04-16T10:28:29+02:00",
-        "attemptedDeliveryDate": None,
-        "deliveryRange": None,
-        "deliveryTimeWindow": None,
-        "deliveryTimeInterval": None,
-        "lastEventDateTime": "2026-04-16T10:28:29+02:00",
-        "sendingDateTime": "2026-04-15T10:57:24+02:00",
-        "creationDateTime": "2026-04-14T20:14:07+02:00",
-        "physicalProperties": {
-            "dimension1": 400,
-            "dimension2": 250,
-            "dimension3": 155,
-            "weight": 1140,
-        },
-        "addressee": {
-            "name1": None,
-            "name2": None,
-            "name3": None,
-            "street": None,
-            "number": None,
-            "zip": "3000",
-            "city": "Bern",
-            "streetAndNumber": "",
-        },
-        "addresseeType": "OTHER",
-        "originalAddressee": None,
-        "postboxDeliveryStatus": "NOT_POSSIBLE",
-        "postOfficeBox": False,
-        "deliveryPostOfficeZip": None,
-        "expectedDeliveryZip": None,
-        "delivered": True,
-        "returned": False,
-        "closed": True,
-        "sorted": True,
-        "signatureRequired": False,
-        "signature": None,
-        "customsShipment": False,
-        "customsPaid": None,
-        "internationalImport": False,
-        "internationalExport": False,
-        "investigationFlag": False,
-        "returnCount": 0,
-        "proofOfDeliveryImageId": None,
-        "avis": None,
-        "displayedAvisCode": None,
-        "senderCountry": "CH",
-        "recipientCountry": "CH",
-        "sender": None,
-        "source": "PARCEL",
-        "additionalServices": [],
-        "availableSingleSettings": [],
-        # Always empty on this surface; api.py fills it from surface B when the
-        # history option is on.
-        "events": [],
-    }
+    """The search record for a delivered parcel."""
+    return account_detail(code)
 
 
 def active_sample(code: str = ACTIVE_CODE) -> dict:
-    """An out-for-delivery parcel."""
-    sample = delivered_sample(code)
-    sample.update(
-        {
-            "globalStatus": "IN_DELIVERY",
-            "status": "PARCEL.*.1.4",
-            "deliveryDate": None,
-            "delivered": False,
-            "closed": False,
-            "calculatedDeliveryDate": "2026-04-16T00:00:00+02:00",
-            "events": [],
-        }
-    )
-    return sample
-
-
-def windowed_sample(code: str = ACTIVE_CODE) -> dict:
-    """A parcel with a real delivery window rather than a day estimate.
-
-    Never seen in live data — this is the shape the API documents and the one
-    ``_delivery_window`` warns about the first time it appears.
-    """
-    sample = active_sample(code)
-    sample["deliveryRange"] = {
-        "start": "2026-04-16T13:00:00+02:00",
-        "end": "2026-04-16T15:00:00+02:00",
-    }
-    return sample
+    """A parcel on its way, with a planned delivery day."""
+    sample = with_status(account_detail(code), "ON_GOING_DELIVERY")
+    sample["mailpieceStatus"].pop("timestamp")
+    sample["events"] = sample["events"][1:]
+    return with_planned_day(sample, PLANNED_DAY_MS)
 
 
 def letter_sample(code: str = ACTIVE_CODE) -> dict:
-    """A letter in transit, as reported by a real user's diagnostics.
-
-    Letter post is the ordinary case this integration gets wrong most easily:
-    it carries ``deliveryTimeWindow: "STANDARD"`` (a delivery class, not a time
-    range) and surface B has no timeline for it.
-    """
+    """A letter in transit."""
     sample = active_sample(code)
-    sample.update(
-        {
-            "globalStatus": "TO_BE_DELIVERED",
-            "status": "LETTER.*.106.5",
-            "product": "LETTER.*.106",
-            "source": "LETTER",
-            "briefFormat": "UNKNOWN",
-            "deliveryTimeWindow": "STANDARD",
-            "deliveryTimeInterval": None,
-        }
-    )
+    sample.update({"mailpieceType": "LETTER", "productName": "A Mail Plus"})
+    sample["physicalDimensions"] = {"dimensions": None, "weight": None}
     return sample
 
 
 def pickup_sample(code: str = ACTIVE_CODE) -> dict:
-    """A parcel waiting at a post office.
-
-    Also unseen live: no ``globalStatus`` token for it is known, so the status
-    here is deliberately one we do not map — that is what a real pickup parcel
-    is expected to look like until a user reports the real value.
-    """
-    sample = active_sample(code)
-    sample.update(
-        {
-            "globalStatus": "AT_POST_OFFICE",
-            "deliveryPostOfficeZip": "3011",
-            "avis": "AVIS",
-            "displayedAvisCode": "1",
-        }
-    )
+    """A parcel waiting at a post office."""
+    sample = with_status(active_sample(code), "WAITING_FOR_PICKUP")
+    sample["deliveryAddress"]["pickupOffice"] = "3011 Bern"
     return sample
+
+
+def search_response(detail: dict) -> dict:
+    """The envelope the search answers a known code with."""
+    return {"detail": detail, "singleResult": True, "singleResultNoInfo": False}
+
+
+def no_info_response(code: str) -> dict:
+    """What the search answers for a code Swiss Post knows nothing about."""
+    return {
+        "overviewElements": [
+            {
+                "mailpieceId": code,
+                "mailpieceType": "UNKNOWN",
+                "mailpieceStatusType": "NOT_YET_SENT",
+                "isComplete": False,
+            }
+        ],
+        "singleResult": False,
+        "singleResultNoInfo": True,
+    }
 
 
 # ---------------------------------------------------------------------------
