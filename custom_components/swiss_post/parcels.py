@@ -49,7 +49,7 @@ _warned_once: set[str] = set()
 def warn_once(topic: str, logger: logging.Logger, message: str, *args: Any) -> None:
     """Log ``message`` once per HA session, keyed on ``topic``.
 
-    Used for the pre-1.0 "we have not seen this populated / mapped" reports.
+    Used for the "we have not seen this populated / mapped" reports.
     Field *names* are logged, never their values — a pickup point or a delivery
     window says where somebody lives and when a parcel is coming.
     """
