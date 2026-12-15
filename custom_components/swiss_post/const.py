@@ -205,7 +205,7 @@ ACCOUNT_TRACKING_URL = TRACKING_URL
 # bounces straight on to a Swiss Post page advertising the app — the address
 # carrying the code is never visible in the address bar and has to be caught in
 # the browser's network log. These per-browser instructions are linked from the
-# sign-in form, mirroring the DHL Germany flow.
+# sign-in form.
 REDIRECT_URL_DOCS_URL = (
     "https://github.com/ha-parcel-integrations/ha-swiss-post/blob/main/docs/"
     "finding-the-redirect-url.md"

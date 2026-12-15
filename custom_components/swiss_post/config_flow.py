@@ -51,8 +51,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# The field the user pastes the browser redirect URL into. Named as in the DHL
-# Germany flow, the suite's other browser-paste OIDC carrier.
+# The field the user pastes the browser redirect URL into.
 CONF_REDIRECT_URL = "redirect_url"
 _REDIRECT_SCHEMA = vol.Schema({vol.Required(CONF_REDIRECT_URL): str})
 

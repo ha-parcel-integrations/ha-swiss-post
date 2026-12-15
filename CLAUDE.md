@@ -83,7 +83,7 @@ status alone. The `en_route_to_pickup_point` sensor counts active parcels with
 
 ## Two sources: `tracking/` and `account/`
 
-The repo follows the suite's multi-source layout (as `ha-bpost` does). The
+The repo follows the suite's multi-source layout. The
 domain root holds only dispatch and the shared presentation layer; each source
 package owns its client, coordinator and normaliser:
 
@@ -144,7 +144,7 @@ buckets through it, never `coordinator.data` directly.
   `ConfigEntryNotReady` and the entry retries a dead chain forever.
 - **Letters are imported as parcels** (`mailpieceType == "LETTER"`). The inbox
   reports them with the same element and status enum, and Swiss Post has no
-  envelope-scan feature like PostNL's, so there is no separate letter entity —
+  envelope-scan feature, so there is no separate letter entity —
   same as letter post on a tracking hub (#23).
 - **The overview is a summary**: no weight, dimensions or event timeline.
   Those come from a per-parcel enrichment call behind the `account_details`
@@ -192,7 +192,7 @@ buckets through it, never `coordinator.data` directly.
 - **The login is browser paste-back, and that is a feature.** SwissID registers
   one redirect URI, built to open the mobile app, so it bounces to a Post app
   page and the code never stays in the address bar — users copy it from the
-  network log (`docs/finding-the-redirect-url.md`, mirroring DHL DE). Replicating
+  network log (`docs/finding-the-redirect-url.md`). Replicating
   SwissID's *native* `api-login` journey was considered and rejected: it only
   works at `qoa1` (password), so anyone with a passkey or enforced 2FA would have
   to weaken their account security. Do not reintroduce it.
