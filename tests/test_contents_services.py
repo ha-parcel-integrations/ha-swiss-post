@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import (
@@ -800,7 +802,7 @@ async def test_an_account_parcel_without_a_barcode_stays_without_contents(hass):
     coordinator._parcel_codes.pop(id(parcel))
     parcel["contents"] = "Stale"
     coordinator.async_reapply_contents()
-    assert parcel["contents"] is None
+    assert coordinator.data["incoming_active"][0]["contents"] is None
 
 
 async def test_two_entries_listing_one_code_are_both_reapplied_without_a_poll(hass):
@@ -840,3 +842,35 @@ async def test_reapply_before_the_first_poll_publishes_nothing(hass):
     account = await _setup_account(hass)
     account.runtime_data.coordinator.data = None
     account.runtime_data.coordinator.async_reapply_contents()
+
+
+async def _contents_change_on_list_sensor(hass, entry, code):
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.entry_id}_incoming_parcels"
+    )
+    changes = []
+    async_track_state_change_event(hass, entity_id, changes.append)
+
+    await _call(
+        hass,
+        "update_contents",
+        {CONF_TRACKING_CODE: code, "contents": "Running shoes"},
+    )
+
+    assert len(changes) == 1
+    assert changes[0].data["old_state"].attributes["parcels"][0]["contents"] is None
+    assert (
+        changes[0].data["new_state"].attributes["parcels"][0]["contents"]
+        == "Running shoes"
+    )
+
+
+async def test_a_contents_change_reaches_the_hub_list_sensor(hass):
+    """The sensor publishes the parcel dicts themselves, so they must be new."""
+    entry = await _setup(hass, [HUB_CODE])
+    await _contents_change_on_list_sensor(hass, entry, HUB_CODE)
+
+
+async def test_a_contents_change_reaches_the_account_list_sensor(hass):
+    entry = await _setup_account(hass)
+    await _contents_change_on_list_sensor(hass, entry, ACCOUNT_ACTIVE_CODE)

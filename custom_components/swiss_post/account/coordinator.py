@@ -96,14 +96,27 @@ class SwissPostAccountCoordinator(DataUpdateCoordinator[dict[str, list[dict]]]):
 
     @callback
     def async_reapply_contents(self) -> None:
-        """Re-read the contents store into the published parcels, without a poll."""
-        for parcels in (self.data or {}).values():
+        """Re-read the contents store into the published parcels, without a poll.
+
+        Publishes new dicts: Home Assistant's current states hold the old ones,
+        so changing those in place would look like no change at all.
+        """
+        codes: dict[int, str] = {}
+
+        def reapplied(parcels: list[dict]) -> list[dict]:
+            fresh = []
             for parcel in parcels:
-                parcel["contents"] = None
-                if code := self._parcel_codes.get(id(parcel), parcel["barcode"]):
-                    user_value = self.contents_store.get(code)
-                    if user_value is not None:
-                        parcel["contents"] = user_value
+                code = self._parcel_codes.get(id(parcel), parcel["barcode"])
+                user_value = self.contents_store.get(code) if code else None
+                copy = {**parcel, "contents": user_value}
+                codes[id(copy)] = code
+                fresh.append(copy)
+            return fresh
+
+        self.data = {
+            key: reapplied(parcels) for key, parcels in (self.data or {}).items()
+        }
+        self._parcel_codes = codes
         self.async_update_listeners()
 
     @property
