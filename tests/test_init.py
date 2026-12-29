@@ -219,7 +219,7 @@ async def test_account_entry_sets_up_and_skips_the_tracking_services(hass):
 
     assert entry.state is ConfigEntryState.LOADED
     # The sender-side sensors only exist on an account hub.
-    assert hass.states.get("sensor.swiss_post_me_example_ch_outgoing_parcels")
+    assert hass.states.get("sensor.swiss_post_account_outgoing_parcels")
     # track_parcel belongs to the tracking hub, which this is not.
     assert not hass.services.has_service(DOMAIN, "track_parcel")
     assert hass.services.has_service(DOMAIN, "update_contents")
