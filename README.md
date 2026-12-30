@@ -150,7 +150,7 @@ integration has.
 
 ## Removal
 
-Standard HA removal applies: **Settings → Devices & Services → Swiss Post → ⋮ → Delete**. Nothing is stored on Swiss Post's side.
+Standard HA removal applies: **Settings → Devices & Services → Swiss Post → ⋮ → Delete**. For an account this also ends its login at SwissID. If SwissID can't be reached at that moment, the log says so.
 
 ## Sensors
 

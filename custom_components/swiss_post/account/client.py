@@ -41,6 +41,7 @@ from ..const import (
     OIDC_AUTHORIZE_URL,
     OIDC_CLIENT_ID,
     OIDC_REDIRECT_URI,
+    OIDC_REVOKE_URL,
     OIDC_SCOPE,
     OIDC_TOKEN_URL,
     PROBLEM_NO_PRIVATE_USER,
@@ -49,6 +50,9 @@ from ..const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Removing an entry waits for the sign-out, so it must not hang on it.
+_REVOKE_TIMEOUT = aiohttp.ClientTimeout(total=15)
 
 TokenCallback = Callable[[dict[str, str]], Awaitable[None]]
 ProfileCallback = Callable[[str], Awaitable[None]]
@@ -170,6 +174,25 @@ def _tokens(payload: Any) -> dict[str, str]:
         "refresh_token": refresh_token,
         "access_token": access_token if isinstance(access_token, str) else "",
     }
+
+
+async def async_revoke(session: aiohttp.ClientSession, refresh_token: str) -> None:
+    """End a login at SwissID, so its refresh token can't renew access."""
+    try:
+        async with session.post(
+            OIDC_REVOKE_URL,
+            data={
+                "token": refresh_token,
+                "token_type_hint": "refresh_token",
+                "client_id": OIDC_CLIENT_ID,
+            },
+            timeout=_REVOKE_TIMEOUT,
+        ) as response:
+            status = response.status
+    except (aiohttp.ClientError, TimeoutError) as err:
+        raise SwissPostAccountApiError("sign-out service unreachable") from err
+    if status != 200:
+        raise SwissPostAccountApiError("sign-out refused", status_code=status)
 
 
 class SwissPostAccountClient:

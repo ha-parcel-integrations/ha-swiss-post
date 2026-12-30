@@ -10,7 +10,11 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .account.client import SwissPostAccountClient
+from .account.client import (
+    SwissPostAccountApiError,
+    SwissPostAccountClient,
+    async_revoke,
+)
 from .account.coordinator import SwissPostAccountCoordinator
 from .const import (
     CONF_ACCESS_TOKEN,
@@ -146,5 +150,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: SwissPostConfigEntry) -
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: SwissPostConfigEntry) -> None:
-    """Delete the contents the user set for the removed entry."""
+    """Delete the entry's contents and end an account's login."""
     await ContentsStore(hass, entry.entry_id).async_remove()
+    refresh_token = entry.data.get(CONF_REFRESH_TOKEN)
+    if not _is_account(entry) or not refresh_token:
+        return
+    try:
+        await async_revoke(async_get_clientsession(hass), refresh_token)
+    except SwissPostAccountApiError as err:
+        _LOGGER.warning(
+            "Could not end the Swiss Post login of entry %s: %s", entry.entry_id, err
+        )

@@ -131,6 +131,7 @@ SOURCE_ACCOUNT = "account"
 # app, not user credentials: never surface them in UI, diagnostics or logs.
 OIDC_AUTHORIZE_URL = "https://login.swissid.ch/idp/oauth2/authorize"
 OIDC_TOKEN_URL = "https://login.swissid.ch/idp/oauth2/access_token"
+OIDC_REVOKE_URL = "https://login.swissid.ch/idp/oauth2/token/revoke"
 OIDC_CLIENT_ID = "swisspost_main_prod"
 OIDC_REDIRECT_URI = "https://app.post.ch/mainapp/auth/callback"
 OIDC_SCOPE = "openid profile email address phone"

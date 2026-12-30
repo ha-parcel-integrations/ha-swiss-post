@@ -195,6 +195,8 @@ buckets through it, never `coordinator.data` directly.
   `pickup_point` to `pickupAddress`, then `recipientAddress`. `pickupAddress`
   has not been seen filled, and its `timeRange` is not read: it could be the
   collection window.
+- **Removing an account entry revokes its refresh token, best effort**: a
+  failure logs one warning and never blocks the removal.
 - **The login is browser paste-back, and that is a feature.** SwissID registers
   one redirect URI, built to open the mobile app, so it bounces to a Post app
   page and the code never stays in the address bar — users copy it from the

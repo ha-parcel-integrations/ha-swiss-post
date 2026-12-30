@@ -2,10 +2,13 @@
 
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.swiss_post import async_remove_entry
 from custom_components.swiss_post.account.client import SwissPostAccountReauthRequired
 from custom_components.swiss_post.const import (
     CONF_DEVICE_ID,
@@ -299,3 +302,37 @@ async def test_account_entry_starts_reauth_when_the_chain_is_dead(hass):
         for f in hass.config_entries.flow.async_progress()
         if f["context"]["source"] == "reauth"
     ]
+
+
+_REVOKE_URL = "https://login.swissid.ch/idp/oauth2/token/revoke"
+
+
+def _removable_entry(hass, source=SOURCE_ACCOUNT) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_SOURCE: source, CONF_REFRESH_TOKEN: "stored-rt"}
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_removing_an_account_ends_its_login(hass, aioclient_mock, caplog):
+    aioclient_mock.post(_REVOKE_URL, status=200)
+    await async_remove_entry(hass, _removable_entry(hass))
+    assert aioclient_mock.mock_calls[0][2]["token"] == "stored-rt"
+    assert "Could not end" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "answer", [{"status": 400}, {"exc": aiohttp.ClientError()}, {"exc": TimeoutError()}]
+)
+async def test_a_failed_sign_out_is_only_logged(hass, aioclient_mock, caplog, answer):
+    aioclient_mock.post(_REVOKE_URL, **answer)
+    entry = _removable_entry(hass)
+    await async_remove_entry(hass, entry)
+    assert entry.entry_id in caplog.text
+    assert "stored-rt" not in caplog.text
+
+
+async def test_removing_a_tracking_hub_signs_nothing_out(hass, aioclient_mock):
+    await async_remove_entry(hass, _removable_entry(hass, "tracking"))
+    assert not aioclient_mock.mock_calls
