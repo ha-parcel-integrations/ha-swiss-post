@@ -154,11 +154,15 @@ def test_the_tracking_record_address_fields_are_redacted():
     raw = {
         "deliveryAddress": {"address": "Street 1", "locationName": "Home"},
         "recipientAddress": {"address": "Street 1"},
+        "originalRecipientAddress": {"addressDetail": {"city": "Bern"}},
+        "pickupAddress": {"addressDetail": {"city": "Bern"}},
         "liveTrackingInfo": {"eta": "soon"},
     }
     redacted = async_redact_data(raw, TO_REDACT)
     assert redacted["deliveryAddress"] == "**REDACTED**"
     assert redacted["recipientAddress"] == "**REDACTED**"
+    assert redacted["originalRecipientAddress"] == "**REDACTED**"
+    assert redacted["pickupAddress"] == "**REDACTED**"
     assert redacted["liveTrackingInfo"] == "**REDACTED**"
     assert "address" in TO_REDACT
     assert "locationName" in TO_REDACT

@@ -189,6 +189,12 @@ buckets through it, never `coordinator.data` directly.
   could be the collection window. `statusEndTimestamp` has still never been
   populated and stays unmapped for the same reason; a populated one on an
   in-flight parcel fires a one-shot report.
+- **`deliveryAddress` is read first, the other addresses are the fallback.** The
+  current app no longer reads `deliveryAddress`; it uses `recipientAddress` and
+  `pickupAddress`. So `receiver` falls back to `recipientAddress` and
+  `pickup_point` to `pickupAddress`, then `recipientAddress`. `pickupAddress`
+  has not been seen filled, and its `timeRange` is not read: it could be the
+  collection window.
 - **The login is browser paste-back, and that is a feature.** SwissID registers
   one redirect URI, built to open the mobile app, so it bounces to a Post app
   page and the code never stays in the address bar — users copy it from the

@@ -259,6 +259,28 @@ def test_normalize_account_parcel_exposes_the_pickup_office():
     assert parcel["pickup_point"] == "Bern 1"
 
 
+@pytest.mark.parametrize("delivery_address", [None, {}, {"addressDetail": None}])
+def test_normalize_account_parcel_falls_back_to_the_other_addresses(delivery_address):
+    element = account_element(status="WAITING_FOR_PICKUP")
+    element["deliveryAddress"] = delivery_address
+    element["recipientAddress"] = {"addressDetail": {"zip4": "3011", "city": "Bern"}}
+    element["pickupAddress"] = {"pickupOffice": "Bern 1"}
+    parcel = normalize_account_parcel(element)
+    assert parcel["receiver"] == "3011 Bern"
+    assert parcel["pickup"] is True
+    assert parcel["pickup_point"] == "Bern 1"
+
+
+def test_normalize_account_parcel_prefers_the_delivery_address():
+    element = account_element(status="WAITING_FOR_PICKUP", pickup_office="Bern 1")
+    receiver = normalize_account_parcel(element)["receiver"]
+    element["recipientAddress"] = {"addressDetail": {"zip4": "8001", "city": "Zürich"}}
+    element["pickupAddress"] = {"pickupOffice": "Zürich 1"}
+    parcel = normalize_account_parcel(element)
+    assert parcel["receiver"] == receiver
+    assert parcel["pickup_point"] == "Bern 1"
+
+
 def test_normalize_account_parcel_survives_a_missing_address():
     parcel = normalize_account_parcel(
         {"mailpieceId": "X", "mailpieceStatusType": "DELIVERED"}

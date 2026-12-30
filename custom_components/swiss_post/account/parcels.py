@@ -86,12 +86,16 @@ def _receiver(raw: dict[str, Any]) -> str | None:
 
     The ``name*`` fields are PII and come back blank, so the town is all there is — and all a dashboard wants.
     """
-    address = raw.get("deliveryAddress") or {}
-    detail = address.get("addressDetail") or {}
-    parts = [
-        str(part).strip() for part in (detail.get("zip4"), detail.get("city")) if part
-    ]
-    return " ".join(parts) or None
+    for key in ("deliveryAddress", "recipientAddress"):
+        detail = (raw.get(key) or {}).get("addressDetail") or {}
+        parts = [
+            str(part).strip()
+            for part in (detail.get("zip4"), detail.get("city"))
+            if part
+        ]
+        if parts:
+            return " ".join(parts)
+    return None
 
 
 def _sender(raw: dict[str, Any]) -> str | None:
@@ -131,9 +135,11 @@ def _planned_window(raw: dict[str, Any]) -> tuple[str | None, str | None]:
 
 def _pickup_point(raw: dict[str, Any]) -> str | None:
     """Return the pickup office name, if any."""
-    address = raw.get("deliveryAddress") or {}
-    office = address.get("pickupOffice")
-    return str(office) if office else None
+    for key in ("deliveryAddress", "pickupAddress", "recipientAddress"):
+        office = (raw.get(key) or {}).get("pickupOffice")
+        if office:
+            return str(office)
+    return None
 
 
 # The enrichment record states weight and dimensions as **display strings**

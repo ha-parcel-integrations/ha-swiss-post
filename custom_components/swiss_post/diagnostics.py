@@ -84,6 +84,8 @@ TO_REDACT = {
     "address",
     "locationName",
     "recipientAddress",
+    "originalRecipientAddress",
+    "pickupAddress",
     "liveTrackingInfo",
     # account payload (per-parcel enrichment) — every event carries the
     # coordinates of where the parcel physically was, and the last one is the
