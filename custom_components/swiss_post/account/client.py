@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from typing import Any
@@ -61,10 +62,17 @@ ProfileCallback = Callable[[str], Awaitable[None]]
 class SwissPostAccountApiError(Exception):
     """An unexpected account API response, carrying no sensitive body."""
 
-    def __init__(self, detail: str, *, status_code: int | None = None) -> None:
+    def __init__(
+        self,
+        detail: str,
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+    ) -> None:
         """Store safe failure metadata without retaining the response body."""
         super().__init__(detail)
         self.status_code = status_code
+        self.error_code = error_code
 
 
 class SwissPostAccountInvalidAuth(SwissPostAccountApiError):
@@ -106,6 +114,14 @@ async def _error_payload(response: aiohttp.ClientResponse) -> Any:
         return await response.json(content_type=None)
     except (ValueError, aiohttp.ClientError):
         return None
+
+
+def _oauth_error_code(payload: Any) -> str | None:
+    """Return the ``error`` code of a token-endpoint refusal, never its prose."""
+    code = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(code, str) and re.fullmatch(r"[A-Za-z_]{1,40}", code):
+        return code
+    return None
 
 
 def select_private_profile(payload: Any) -> str | None:
@@ -250,7 +266,9 @@ class SwissPostAccountClient:
             if response.status in (400, 401):
                 # A bad/expired code or a dead refresh chain both land here.
                 raise SwissPostAccountInvalidAuth(
-                    "token endpoint rejected the request", status_code=response.status
+                    "token endpoint rejected the request",
+                    status_code=response.status,
+                    error_code=_oauth_error_code(await _error_payload(response)),
                 )
             if response.status != 200:
                 raise SwissPostAccountApiError(
@@ -283,8 +301,8 @@ class SwissPostAccountClient:
         """Rotate the token pair; persist the new one via the callback.
 
         The refresh token rotates on every call, so the new one must be stored
-        or the chain is lost. A rejected refresh means the chain is dead and
-        the user has to log in again.
+        or the chain is lost. Only ``invalid_grant`` means the chain is dead and
+        the user has to log in again; any other refusal is retried next poll.
         """
         if not self._refresh_token:
             raise SwissPostAccountReauthRequired("no refresh token stored")
@@ -298,12 +316,31 @@ class SwissPostAccountClient:
                 }
             )
         except SwissPostAccountInvalidAuth as err:
-            raise SwissPostAccountReauthRequired("refresh token rejected") from err
+            detail = (
+                f"login renewal refused (HTTP {err.status_code}, "
+                f"{err.error_code or 'no error code'}, {self._login_age()})"
+            )
+            error = (
+                SwissPostAccountReauthRequired
+                if err.error_code == "invalid_grant"
+                else SwissPostAccountApiError
+            )
+            raise error(
+                detail, status_code=err.status_code, error_code=err.error_code
+            ) from err
         self._id_token = tokens["id_token"]
         self._refresh_token = tokens["refresh_token"]
         if self._token_callback is not None:
             await self._token_callback(tokens)
         return tokens
+
+    def _login_age(self) -> str:
+        """Describe how long ago the user signed in, for a refusal message."""
+        # auth_time survives a refresh, unlike iat.
+        signed_in = decode_jwt_claims(self._id_token).get("auth_time")
+        if not isinstance(signed_in, (int, float)):
+            return "login age unknown"
+        return f"signed in {(time.time() - signed_in) / 86400:.1f} days ago"
 
     def _id_token_is_fresh(self) -> bool:
         """Whether the stored id_token is valid past the refresh margin."""
@@ -334,7 +371,13 @@ class SwissPostAccountClient:
             # The retry now carries the profile header, so the same refusal
             # cannot repeat: the picker only runs while no profile is known.
             pass
-        return await self._overview_request()
+        try:
+            return await self._overview_request()
+        except SwissPostAccountReauthRequired as err:
+            # The login itself still works, so signing in again cannot help.
+            raise SwissPostAccountApiError(
+                str(err), status_code=err.status_code
+            ) from err
 
     async def _overview_request(self) -> dict[str, Any]:
         """Perform the authenticated overview GET on the current id_token."""

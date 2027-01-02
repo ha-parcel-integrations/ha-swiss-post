@@ -191,7 +191,7 @@ class SwissPostAccountCoordinator(DataUpdateCoordinator[dict[str, list[dict]]]):
             # and the entry would retry a dead refresh chain forever instead of
             # asking the user to sign in again.
             raise ConfigEntryAuthFailed(
-                "Swiss Post account needs to be signed in again"
+                f"Swiss Post account needs to be signed in again: {err}"
             ) from err
         except SwissPostAccountForbidden as err:
             # Deliberately not ConfigEntryAuthFailed: the token validated and
@@ -202,7 +202,9 @@ class SwissPostAccountCoordinator(DataUpdateCoordinator[dict[str, list[dict]]]):
                 "signing in again will not change that"
             ) from err
         except SwissPostAccountApiError as err:
-            raise UpdateFailed("Unable to update Swiss Post account inbox") from err
+            raise UpdateFailed(
+                f"Unable to update Swiss Post account inbox: {err}"
+            ) from err
 
         raw_items = [
             item

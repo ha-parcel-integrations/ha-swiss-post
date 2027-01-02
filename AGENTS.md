@@ -127,8 +127,11 @@ buckets through it, never `coordinator.data` directly.
   multi-profile account** — the status code that carries the refusal is
   unknown, so it is keyed on the header, not on the status.
 - **A `401` from the inbox is a token problem; a `403` is not.** The id_token
-  is rejected with `401 invalid_token`, so that is the only status that earns a
-  reauth. A `403` means the token validated and the account was refused anyway
+  is rejected with `401 invalid_token`, which earns one renewal and retry. Only a
+  renewal refused with `invalid_grant` asks for a new login (#29); any other
+  refusal, and a second `401` right after a renewal, is an `UpdateFailed`. The
+  refusal message carries the login's age, because whether SwissID caps a login
+  at a fixed age is still unknown. A `403` means the token validated and the account was refused anyway
   (reported for a SwissID linked to a private *and* a business profile, #20) —
   it raises `SwissPostAccountForbidden` and surfaces as `UpdateFailed`, because
   a reauth prompt would walk the user through a login that lands on the same

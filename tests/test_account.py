@@ -525,11 +525,33 @@ async def test_refresh_without_a_stored_token_needs_reauth():
 
 
 async def test_a_rejected_refresh_chain_needs_reauth():
+    """The refusal says how old the login was, to reveal a fixed lifetime (#29)."""
     client = SwissPostAccountClient(
-        _session(posts=[_response(400)]), refresh_token="dead"
+        _session(posts=[_response(400, {"error": "invalid_grant"})]),
+        id_token=_jwt({"auth_time": time.time() - 14 * 86400}),
+        refresh_token="dead",
     )
-    with pytest.raises(SwissPostAccountReauthRequired):
+    with pytest.raises(SwissPostAccountReauthRequired) as err:
         await client.async_refresh()
+    assert "HTTP 400, invalid_grant, signed in 14.0 days ago" in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code"),
+    [
+        (401, {"error": "invalid_client"}, "invalid_client"),
+        (400, {"error": "Hans Muster <hans@example.com>"}, "no error code"),
+        (400, [], "no error code"),
+    ],
+)
+async def test_another_refresh_refusal_is_retried_without_reauth(status, body, code):
+    client = SwissPostAccountClient(
+        _session(posts=[_response(status, body)]), refresh_token="rt"
+    )
+    with pytest.raises(SwissPostAccountApiError) as err:
+        await client.async_refresh()
+    assert not isinstance(err.value, SwissPostAccountReauthRequired)
+    assert f"HTTP {status}, {code}, login age unknown" in str(err.value)
 
 
 async def test_overview_sends_the_id_token_as_bearer():
@@ -621,8 +643,10 @@ async def test_overview_gives_up_after_a_second_rejection():
     client = SwissPostAccountClient(
         session, id_token=_fresh_id_token(), refresh_token="rt-1"
     )
-    with pytest.raises(SwissPostAccountReauthRequired):
+    with pytest.raises(SwissPostAccountApiError) as err:
         await client.async_get_overview()
+    # The renewal just worked, so a new login would not help.
+    assert not isinstance(err.value, SwissPostAccountReauthRequired)
 
 
 def _chooser_body(*profiles: dict) -> dict:
@@ -788,10 +812,12 @@ async def test_a_rejected_id_token_reports_what_the_inbox_said():
     client = SwissPostAccountClient(
         session, id_token=_fresh_id_token(), refresh_token="rt-1"
     )
-    with pytest.raises(SwissPostAccountReauthRequired) as err:
+    with pytest.raises(SwissPostAccountApiError) as err:
         await client.async_get_overview()
     assert "HTTP 401" in str(err.value)
     assert "no problem code" in str(err.value)
+    # The renewal just worked, so a new login would not help.
+    assert not isinstance(err.value, SwissPostAccountReauthRequired)
 
 
 async def test_overview_server_error_is_an_api_error():
